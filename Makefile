@@ -71,6 +71,15 @@ test: manifests generate fmt vet setup-envtest ## Run tests.
 # - CERT_MANAGER_INSTALL_SKIP=true
 KIND_CLUSTER ?= namespaceclass-operator-test-e2e
 
+# Development cluster used by `make kind`. Separate from the e2e cluster.
+KIND_CLUSTER_NAME ?= namespaceclass-operator
+# Image tag loaded into Kind. Keep it in sync with config/kind/kustomization.yaml.
+KIND_IMG ?= controller:kind
+KIND_NAMESPACE ?= namespaceclass-operator-system
+KIND_DEPLOYMENT ?= namespaceclass-operator-controller-manager
+KIND_CRD ?= namespaceclasses.aldenjenkins.com
+KIND_CONTEXT ?= kind-$(KIND_CLUSTER_NAME)
+
 .PHONY: setup-test-e2e
 setup-test-e2e: ## Set up a Kind cluster for e2e tests if it does not exist
 	@command -v $(KIND) >/dev/null 2>&1 || { \
@@ -176,6 +185,90 @@ deploy: manifests kustomize ## Deploy controller to the K8s cluster specified in
 .PHONY: undeploy
 undeploy: kustomize ## Undeploy controller from the K8s cluster specified in ~/.kube/config. Call with ignore-not-found=true to ignore resource not found errors during deletion.
 	"$(KUSTOMIZE)" build config/default | "$(KUBECTL)" delete --ignore-not-found=$(ignore-not-found) -f -
+
+##@ Kind
+
+.PHONY: kind
+kind: ## Create the Kind cluster and install any missing operator components
+	$(MAKE) kind-prereqs
+	$(MAKE) kind-cluster
+	$(MAKE) kind-image
+	$(MAKE) kind-install
+	$(MAKE) kind-deploy
+
+.PHONY: kind-destroy
+kind-destroy: ## Delete the Kind cluster created by `make kind`
+	@command -v "$(CONTAINER_TOOL)" >/dev/null 2>&1 || { \
+		echo "$(CONTAINER_TOOL) is not installed"; exit 1; \
+	}
+	@command -v "$(KIND)" >/dev/null 2>&1 || { \
+		echo "kind is not installed"; exit 1; \
+	}
+	@if "$(KIND)" get clusters | grep -qx "$(KIND_CLUSTER_NAME)"; then \
+		echo "Deleting Kind cluster '$(KIND_CLUSTER_NAME)'"; \
+		"$(KIND)" delete cluster --name "$(KIND_CLUSTER_NAME)"; \
+	else \
+		echo "Kind cluster '$(KIND_CLUSTER_NAME)' is not installed"; \
+	fi
+
+.PHONY: kind-prereqs
+kind-prereqs: ## Check that docker, kind, and kubectl are installed
+	@command -v "$(CONTAINER_TOOL)" >/dev/null 2>&1 || { \
+		echo "$(CONTAINER_TOOL) is not installed"; exit 1; \
+	}
+	@command -v "$(KIND)" >/dev/null 2>&1 || { \
+		echo "kind is not installed"; exit 1; \
+	}
+	@command -v "$(KUBECTL)" >/dev/null 2>&1 || { \
+		echo "kubectl is not installed"; exit 1; \
+	}
+	@echo "docker, kind, and kubectl are installed"
+
+.PHONY: kind-cluster
+kind-cluster: ## Create the Kind cluster if it does not already exist
+	@if "$(KIND)" get clusters | grep -qx "$(KIND_CLUSTER_NAME)"; then \
+		echo "Kind cluster '$(KIND_CLUSTER_NAME)' is already installed"; \
+	else \
+		echo "Creating Kind cluster '$(KIND_CLUSTER_NAME)'"; \
+		sed "s#@REPO@#$(CURDIR)#g" hack/kind/cluster.yaml | "$(KIND)" create cluster --name "$(KIND_CLUSTER_NAME)" --config -; \
+	fi
+	@"$(KIND)" export kubeconfig --name "$(KIND_CLUSTER_NAME)"
+	@"$(KUBECTL)" config use-context "$(KIND_CONTEXT)"
+
+.PHONY: kind-image
+kind-image: ## Build the manager image and load it into the Kind cluster
+	@if "$(KIND)" get clusters | grep -qx "$(KIND_CLUSTER_NAME)"; then \
+		echo "Kind cluster '$(KIND_CLUSTER_NAME)' is available for image load"; \
+	else \
+		echo "Kind cluster '$(KIND_CLUSTER_NAME)' is not installed. Run make kind-cluster first"; \
+		exit 1; \
+	fi
+	$(MAKE) docker-build IMG=$(KIND_IMG)
+	@echo "Loading image $(KIND_IMG) into Kind cluster '$(KIND_CLUSTER_NAME)'"
+	"$(KIND)" load docker-image "$(KIND_IMG)" --name "$(KIND_CLUSTER_NAME)"
+
+.PHONY: kind-install
+kind-install: manifests kustomize ## Install CRDs into the Kind cluster if they are not already installed
+	@"$(KUBECTL)" config use-context "$(KIND_CONTEXT)"
+	@if "$(KUBECTL)" get crd "$(KIND_CRD)" >/dev/null 2>&1; then \
+		echo "CRD $(KIND_CRD) is already installed"; \
+	else \
+		echo "Installing CRD $(KIND_CRD)"; \
+		$(MAKE) install; \
+	fi
+
+.PHONY: kind-deploy
+kind-deploy: manifests kustomize ## Deploy the controller into Kind if it is not already installed
+	@"$(KUBECTL)" config use-context "$(KIND_CONTEXT)"
+	@if "$(KUBECTL)" -n "$(KIND_NAMESPACE)" get deploy "$(KIND_DEPLOYMENT)" >/dev/null 2>&1; then \
+		echo "Controller $(KIND_DEPLOYMENT) is already installed"; \
+	else \
+		echo "Deploying controller $(KIND_DEPLOYMENT)"; \
+	fi
+	@"$(KUSTOMIZE)" build config/kind | "$(KUBECTL)" apply -f -
+	@"$(KUBECTL)" -n "$(KIND_NAMESPACE)" rollout restart "deploy/$(KIND_DEPLOYMENT)"
+	@"$(KUBECTL)" -n "$(KIND_NAMESPACE)" rollout status "deploy/$(KIND_DEPLOYMENT)" --timeout=180s
+	@echo "Kind cluster '$(KIND_CLUSTER_NAME)' is ready"
 
 ##@ Dependencies
 

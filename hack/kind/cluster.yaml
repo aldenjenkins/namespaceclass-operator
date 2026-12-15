@@ -1,0 +1,10 @@
+# Development cluster for `make kind`.
+# @REPO@ is replaced with the repository root when the cluster is created.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+- role: control-plane
+  extraMounts:
+  - hostPath: @REPO@/hack/kind/kubelet-kmsg.conf
+    containerPath: /etc/systemd/system/kubelet.service.d/00-kmsg.conf
+    readOnly: true
