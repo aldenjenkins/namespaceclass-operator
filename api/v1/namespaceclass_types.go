@@ -24,16 +24,43 @@ import (
 // EDIT THIS FILE!  THIS IS SCAFFOLDING FOR YOU TO OWN!
 // NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
 
-// NamespaceClassSpec defines the desired state of NamespaceClass
-type NamespaceClassSpec struct {
-	// INSERT ADDITIONAL SPEC FIELDS - desired state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
-	// The following markers will use OpenAPI v3 schema to validate the value
-	// More info: https://book.kubebuilder.io/reference/markers/crd-validation.html
+const (
+	// NamespaceLabel on a Namespace selects the NamespaceClass to apply.
+	// The value is the NamespaceClass metadata.name.
+	NamespaceLabel = "namespaceclass.aldenjenkins.com/name"
 
-	// foo is an example field of NamespaceClass. Edit namespaceclass_types.go to remove/update
+	// ManagedLabel is set on every object this controller applies from a class.
+	ManagedLabel = "namespaceclass.aldenjenkins.com/managed"
+
+	// ClassAnnotation records the NamespaceClass that produced an object.
+	ClassAnnotation = "namespaceclass.aldenjenkins.com/class"
+
+	// InventoryAnnotation on a Namespace is a JSON list of objects this
+	// controller applied there. Each entry is apiVersion, kind, namespace, and name.
+	InventoryAnnotation = "namespaceclass.aldenjenkins.com/inventory"
+
+	// SourceNamespaceAnnotation on a cluster-scoped object records the
+	// namespace whose class created it.
+	SourceNamespaceAnnotation = "namespaceclass.aldenjenkins.com/source-namespace"
+
+	// SourceNameAnnotation on a cluster-scoped object records the metadata.name
+	// from the class template, before the per-namespace name rewrite.
+	SourceNameAnnotation = "namespaceclass.aldenjenkins.com/source-name"
+
+	// Finalizer is placed on a Namespace while cluster-scoped objects from its
+	// class still exist, so those objects are deleted with the namespace.
+	Finalizer = "namespaceclass.aldenjenkins.com/finalizer"
+)
+
+// NamespaceClassSpec defines the objects created for each namespace of this class.
+type NamespaceClassSpec struct {
+	// resources are Kubernetes manifests applied to every namespace labeled
+	// with this class. Namespaced objects are created in that namespace.
+	// Cluster-scoped objects are given a name unique to the namespace.
+	// Each entry requires apiVersion, kind, and metadata.name.
+	// +listType=atomic
 	// +optional
-	Foo *string `json:"foo,omitempty"`
+	Resources []runtime.RawExtension `json:"resources,omitempty"`
 }
 
 // NamespaceClassStatus defines the observed state of NamespaceClass.
@@ -61,8 +88,11 @@ type NamespaceClassStatus struct {
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
+// +kubebuilder:resource:scope=Cluster,shortName=nsclass
 
-// NamespaceClass is the Schema for the namespaceclasses API
+// NamespaceClass defines objects to create in namespaces that opt into the class
+// with the namespaceclass.aldenjenkins.com/name label. Editing the class updates those
+// namespaces. Changing the label moves a namespace from one class to another.
 type NamespaceClass struct {
 	metav1.TypeMeta `json:",inline"`
 
