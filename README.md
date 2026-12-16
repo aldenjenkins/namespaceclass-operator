@@ -1,10 +1,97 @@
-# namespaceclass-operator
-// TODO(user): Add simple overview of use/purpose
+# NamespaceClass operator
 
-## Description
-// TODO(user): An in-depth paragraph about your project and overview of use
+A cluster-scoped `NamespaceClass` (`aldenjenkins.com/v1`, short name `nsclass`) lists Kubernetes manifests. A Namespace opts in by setting the label `namespaceclass.aldenjenkins.com/name` to the class name. The controller's unit of work is the Namespace: creating it, changing its label, and editing the class all go through the same apply-and-prune path.
+
+I considered this takehome assignment to be for a hypothetical internal-only, company-owned operator, which would not be publicly distributed as OSS, so it uses `namespaceclasses.aldenjenkins.com/v1` instead of the GA convention starting at `v1alpha1`. It's a stylistic decision I made, but it was intentional by me, because `v1alpha1` tells outside clients that the API may still change underneath them. This operator has no outside clients: the controller and the clusters that run it are updated together, so a breaking change is a coordinated change rather than a compatibility promise to third parties.
+
+```yaml
+apiVersion: aldenjenkins.com/v1
+kind: NamespaceClass
+metadata:
+  name: public-network
+spec:
+  resources:
+    - apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: allow-public-ingress
+      spec:
+        podSelector: {}
+        policyTypes: ["Ingress"]
+        ingress: [{}]
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: web-portal
+  labels:
+    namespaceclass.aldenjenkins.com/name: public-network
+```
+
+`config/samples/v1_namespaceclass.yaml` has the same shape with a second class, `internal-network`.
 
 ![Terminal demo](docs/demo.svg)
+
+## Behavior
+
+Each template must include `apiVersion`, `kind`, and `metadata.name`. Namespaced objects are applied in the labeled Namespace. A `metadata.namespace` value in the template is replaced. Cluster-scoped objects are rewritten to a name unique to that Namespace, `{template name}-{namespace}-{6 hex chars}`, truncated to 253 characters. The hash covers the Namespace and the template name, so two Namespaces cannot claim the same object and hyphenated names cannot collide. The original template name and source Namespace are stored in annotations.
+
+Applied objects carry `namespaceclass.aldenjenkins.com/managed=true` and `namespaceclass.aldenjenkins.com/class=<class name>`. The Namespace stores `namespaceclass.aldenjenkins.com/inventory`, a JSON list of `apiVersion`, `kind`, `namespace`, and `name` for everything the controller applied. Apply uses server-side apply with field manager `namespaceclass-operator` and forced ownership.
+
+Prune runs only after every desired object has been applied. Objects that were in the inventory and are absent from the new desired set are deleted. That covers a class edit, a label change onto another class, and removal of the label. Removing the label also clears the inventory annotation.
+
+While a class produces any cluster-scoped object, the Namespace gets the finalizer `namespaceclass.aldenjenkins.com/finalizer`. On Namespace deletion the controller deletes those cluster-scoped objects and then removes the finalizer. Namespaced objects disappear with the Namespace.
+
+A missing class, or a template that cannot be rendered (empty manifest, missing `apiVersion`, `kind`, or `metadata.name`, an unknown resource, or a duplicate object), leaves the current objects in place and requeues. A failed apply also returns before prune, so a partial update does not delete the previous set.
+
+`Synced` and `Cleared` are recorded when that reconcile changes the inventory annotation or the finalizer. A later reconcile that finds the same desired set does not emit them again. `ClassNotFound` and `InvalidClass` are recorded on each reconcile that hits that condition.
+
+| Situation | Namespace event | Result |
+| --- | --- | --- |
+| Class applied or changed | `Synced` | Desired objects exist; stale inventory entries are gone |
+| Label removed | `Cleared` | Managed objects from the inventory are deleted |
+| Class object missing | `ClassNotFound` | Existing objects stay; retry after 30s |
+| Template cannot be rendered | `InvalidClass` | Existing objects stay; nothing from that class is applied |
+
+Namespaces that still select a class are reconciled again every minute.
+
+`NamespaceClass` has a status subresource and a `conditions` field. The controller does not write status. The objects in the cluster, the inventory annotation, and the Namespace events are the observed state.
+
+## Labels and annotations
+
+| Key | On | Meaning |
+| --- | --- | --- |
+| `namespaceclass.aldenjenkins.com/name` | Namespace | Class to apply. The value is `NamespaceClass.metadata.name`. |
+| `namespaceclass.aldenjenkins.com/managed` | Applied object | Set to `true` by this controller. |
+| `namespaceclass.aldenjenkins.com/class` | Applied object | Class that produced the object. |
+| `namespaceclass.aldenjenkins.com/inventory` | Namespace | JSON inventory of applied objects. |
+| `namespaceclass.aldenjenkins.com/source-namespace` | Cluster-scoped object | Namespace whose class created it. |
+| `namespaceclass.aldenjenkins.com/source-name` | Cluster-scoped object | `metadata.name` from the template, before the per-namespace rewrite. |
+| `namespaceclass.aldenjenkins.com/finalizer` | Namespace | Present while cluster-scoped objects from the class still need cleanup. |
+
+## Run it
+
+Go 1.26 or newer, Docker, and kubectl. `make kind` creates a Kind cluster, loads the manager image, installs the CRD, and deploys the controller. Then:
+
+```sh
+kubectl apply -k config/samples/
+kubectl -n web-portal get networkpolicy
+```
+
+Change `web-portal`'s label to `internal-network` and the public policy is deleted and the VPN policy is created. `make kind-destroy` deletes that cluster.
+
+To point at a cluster already in the kubeconfig:
+
+```sh
+make docker-build docker-push IMG=<registry>/namespaceclass-operator:tag
+make deploy IMG=<registry>/namespaceclass-operator:tag
+```
+
+Controller logs:
+
+```sh
+kubectl logs -n namespaceclass-operator-system deploy/namespaceclass-operator-controller-manager -c manager -f
+```
 
 ## Getting Started
 
