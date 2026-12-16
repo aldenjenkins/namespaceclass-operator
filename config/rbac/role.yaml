@@ -5,9 +5,19 @@ metadata:
   name: manager-role
 rules:
 - apiGroups:
-  - aldenjenkins.com
+  - ""
   resources:
-  - namespaceclasses
+  - namespaces
+  verbs:
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - '*'
+  resources:
+  - '*'
   verbs:
   - create
   - delete
@@ -19,14 +29,15 @@ rules:
 - apiGroups:
   - aldenjenkins.com
   resources:
-  - namespaceclasses/finalizers
-  verbs:
-  - update
-- apiGroups:
-  - aldenjenkins.com
-  resources:
-  - namespaceclasses/status
+  - namespaceclasses
   verbs:
   - get
+  - list
+  - watch
+- apiGroups:
+  - events.k8s.io
+  resources:
+  - events
+  verbs:
+  - create
   - patch
-  - update

@@ -81,7 +81,7 @@ KIND_CRD ?= namespaceclasses.aldenjenkins.com
 KIND_CONTEXT ?= kind-$(KIND_CLUSTER_NAME)
 
 .PHONY: setup-test-e2e
-setup-test-e2e: ## Set up a Kind cluster for e2e tests if it does not exist
+setup-test-e2e: kind-bin ## Set up a Kind cluster for e2e tests if it does not exist
 	@command -v $(KIND) >/dev/null 2>&1 || { \
 		echo "Kind is not installed. Please install Kind manually."; \
 		exit 1; \
@@ -100,7 +100,7 @@ test-e2e: setup-test-e2e manifests generate fmt vet ## Run the e2e tests. Expect
 	$(MAKE) cleanup-test-e2e
 
 .PHONY: cleanup-test-e2e
-cleanup-test-e2e: ## Tear down the Kind cluster used for e2e tests
+cleanup-test-e2e: kind-bin ## Tear down the Kind cluster used for e2e tests
 	@$(KIND) delete cluster --name $(KIND_CLUSTER)
 
 .PHONY: lint
@@ -168,28 +168,30 @@ ifndef ignore-not-found
 endif
 
 .PHONY: install
-install: manifests kustomize ## Install CRDs into the K8s cluster specified in ~/.kube/config.
+install: manifests kustomize kubectl-bin ## Install CRDs into the K8s cluster specified in ~/.kube/config.
 	@out="$$( "$(KUSTOMIZE)" build config/crd 2>/dev/null || true )"; \
 	if [ -n "$$out" ]; then echo "$$out" | "$(KUBECTL)" apply -f -; else echo "No CRDs to install; skipping."; fi
 
 .PHONY: uninstall
-uninstall: manifests kustomize ## Uninstall CRDs from the K8s cluster specified in ~/.kube/config. Call with ignore-not-found=true to ignore resource not found errors during deletion.
+uninstall: manifests kustomize kubectl-bin ## Uninstall CRDs from the K8s cluster specified in ~/.kube/config. Call with ignore-not-found=true to ignore resource not found errors during deletion.
 	@out="$$( "$(KUSTOMIZE)" build config/crd 2>/dev/null || true )"; \
 	if [ -n "$$out" ]; then echo "$$out" | "$(KUBECTL)" delete --ignore-not-found=$(ignore-not-found) -f -; else echo "No CRDs to delete; skipping."; fi
 
 .PHONY: deploy
-deploy: manifests kustomize ## Deploy controller to the K8s cluster specified in ~/.kube/config.
+deploy: manifests kustomize kubectl-bin ## Deploy controller to the K8s cluster specified in ~/.kube/config.
 	cd config/manager && "$(KUSTOMIZE)" edit set image controller=${IMG}
 	"$(KUSTOMIZE)" build config/default | "$(KUBECTL)" apply -f -
 
 .PHONY: undeploy
-undeploy: kustomize ## Undeploy controller from the K8s cluster specified in ~/.kube/config. Call with ignore-not-found=true to ignore resource not found errors during deletion.
+undeploy: kustomize kubectl-bin ## Undeploy controller from the K8s cluster specified in ~/.kube/config. Call with ignore-not-found=true to ignore resource not found errors during deletion.
 	"$(KUSTOMIZE)" build config/default | "$(KUBECTL)" delete --ignore-not-found=$(ignore-not-found) -f -
 
 ##@ Kind
 
 .PHONY: kind
 kind: ## Create the Kind cluster and install any missing operator components
+	$(MAKE) kind-bin
+	$(MAKE) kubectl-bin
 	$(MAKE) kind-prereqs
 	$(MAKE) kind-cluster
 	$(MAKE) kind-image
@@ -197,7 +199,7 @@ kind: ## Create the Kind cluster and install any missing operator components
 	$(MAKE) kind-deploy
 
 .PHONY: kind-destroy
-kind-destroy: ## Delete the Kind cluster created by `make kind`
+kind-destroy: kind-bin ## Delete the Kind cluster created by `make kind`
 	@command -v "$(CONTAINER_TOOL)" >/dev/null 2>&1 || { \
 		echo "$(CONTAINER_TOOL) is not installed"; exit 1; \
 	}
@@ -212,20 +214,14 @@ kind-destroy: ## Delete the Kind cluster created by `make kind`
 	fi
 
 .PHONY: kind-prereqs
-kind-prereqs: ## Check that docker, kind, and kubectl are installed
+kind-prereqs: kind-bin kubectl-bin ## Check that docker, kind, and kubectl are installed
 	@command -v "$(CONTAINER_TOOL)" >/dev/null 2>&1 || { \
 		echo "$(CONTAINER_TOOL) is not installed"; exit 1; \
-	}
-	@command -v "$(KIND)" >/dev/null 2>&1 || { \
-		echo "kind is not installed"; exit 1; \
-	}
-	@command -v "$(KUBECTL)" >/dev/null 2>&1 || { \
-		echo "kubectl is not installed"; exit 1; \
 	}
 	@echo "docker, kind, and kubectl are installed"
 
 .PHONY: kind-cluster
-kind-cluster: ## Create the Kind cluster if it does not already exist
+kind-cluster: kind-bin kubectl-bin ## Create the Kind cluster if it does not already exist
 	@if "$(KIND)" get clusters | grep -qx "$(KIND_CLUSTER_NAME)"; then \
 		echo "Kind cluster '$(KIND_CLUSTER_NAME)' is already installed"; \
 	else \
@@ -236,7 +232,7 @@ kind-cluster: ## Create the Kind cluster if it does not already exist
 	@"$(KUBECTL)" config use-context "$(KIND_CONTEXT)"
 
 .PHONY: kind-image
-kind-image: ## Build the manager image and load it into the Kind cluster
+kind-image: kind-bin ## Build the manager image and load it into the Kind cluster
 	@if "$(KIND)" get clusters | grep -qx "$(KIND_CLUSTER_NAME)"; then \
 		echo "Kind cluster '$(KIND_CLUSTER_NAME)' is available for image load"; \
 	else \
@@ -248,7 +244,7 @@ kind-image: ## Build the manager image and load it into the Kind cluster
 	"$(KIND)" load docker-image "$(KIND_IMG)" --name "$(KIND_CLUSTER_NAME)"
 
 .PHONY: kind-install
-kind-install: manifests kustomize ## Install CRDs into the Kind cluster if they are not already installed
+kind-install: manifests kustomize kubectl-bin ## Install CRDs into the Kind cluster if they are not already installed
 	@"$(KUBECTL)" config use-context "$(KIND_CONTEXT)"
 	@if "$(KUBECTL)" get crd "$(KIND_CRD)" >/dev/null 2>&1; then \
 		echo "CRD $(KIND_CRD) is already installed"; \
@@ -258,7 +254,7 @@ kind-install: manifests kustomize ## Install CRDs into the Kind cluster if they 
 	fi
 
 .PHONY: kind-deploy
-kind-deploy: manifests kustomize ## Deploy the controller into Kind if it is not already installed
+kind-deploy: manifests kustomize kubectl-bin ## Deploy the controller into Kind if it is not already installed
 	@"$(KUBECTL)" config use-context "$(KIND_CONTEXT)"
 	@if "$(KUBECTL)" -n "$(KIND_NAMESPACE)" get deploy "$(KIND_DEPLOYMENT)" >/dev/null 2>&1; then \
 		echo "Controller $(KIND_DEPLOYMENT) is already installed"; \
@@ -278,8 +274,8 @@ $(LOCALBIN):
 	mkdir -p "$(LOCALBIN)"
 
 ## Tool Binaries
-KUBECTL ?= kubectl
-KIND ?= kind
+KUBECTL ?= $(LOCALBIN)/kubectl
+KIND ?= $(LOCALBIN)/kind
 KUSTOMIZE ?= $(LOCALBIN)/kustomize
 CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen
 ENVTEST ?= $(LOCALBIN)/setup-envtest
@@ -288,6 +284,8 @@ GOLANGCI_LINT = $(LOCALBIN)/golangci-lint
 ## Tool Versions
 KUSTOMIZE_VERSION ?= v5.8.1
 CONTROLLER_TOOLS_VERSION ?= v0.22.0
+KIND_VERSION ?= v0.31.0
+KUBECTL_VERSION ?= v1.35.0
 
 #ENVTEST_VERSION is the controller-runtime version to use for setup-envtest, derived from go.mod
 ENVTEST_VERSION ?= $(shell v='$(call gomodver,sigs.k8s.io/controller-runtime)'; \
@@ -332,6 +330,34 @@ $(GOLANGCI_LINT): $(LOCALBIN)
 		$(GOLANGCI_LINT) custom --destination $(LOCALBIN) --name golangci-lint-custom && \
 		mv -f $(LOCALBIN)/golangci-lint-custom $(GOLANGCI_LINT); \
 	} || true
+
+.PHONY: kind-bin
+kind-bin: $(KIND) ## Download kind locally if necessary.
+$(KIND): $(LOCALBIN)
+	$(call go-install-tool,$(KIND),sigs.k8s.io/kind/cmd/kind,$(KIND_VERSION))
+
+.PHONY: kubectl-bin
+kubectl-bin: $(KUBECTL) ## Download kubectl locally if necessary.
+$(KUBECTL): $(LOCALBIN)
+	@os="$$(go env GOOS)"; arch="$$(go env GOARCH)"; \
+	version="$(KUBECTL_VERSION)"; \
+	dest="$(KUBECTL)-$${version}"; \
+	if [ -x "$$dest" ] && [ "$$(readlink -- "$(KUBECTL)" 2>/dev/null)" = "$$dest" ]; then \
+		exit 0; \
+	fi; \
+	echo "Downloading kubectl $${version}"; \
+	tmp="$(KUBECTL).tmp"; \
+	rm -f "$$tmp"; \
+	if ! curl -fsSL -o "$$tmp" "https://dl.k8s.io/release/$${version}/bin/$${os}/$${arch}/kubectl"; then \
+		echo "Copying kubectl $${version} from kindest/node:$${version}"; \
+		rm -f "$$tmp"; \
+		cid="$$( "$(CONTAINER_TOOL)" create "kindest/node:$${version}" )"; \
+		"$(CONTAINER_TOOL)" cp "$$cid:/usr/bin/kubectl" "$$tmp"; \
+		"$(CONTAINER_TOOL)" rm "$$cid" >/dev/null; \
+	fi; \
+	chmod +x "$$tmp"; \
+	mv "$$tmp" "$$dest"; \
+	ln -sf "$$(realpath "$$dest")" "$(KUBECTL)"
 
 # go-install-tool will 'go install' any package with custom target and name of binary, if it doesn't exist
 # $1 - target path with name of binary

@@ -4,6 +4,8 @@
 ## Description
 // TODO(user): An in-depth paragraph about your project and overview of use
 
+![Terminal demo](docs/demo.svg)
+
 ## Getting Started
 
 ### Prerequisites
