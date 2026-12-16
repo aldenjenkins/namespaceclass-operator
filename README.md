@@ -1,5 +1,7 @@
 # NamespaceClass operator
 
+![Terminal demo](docs/demo.svg)
+
 A cluster-scoped `NamespaceClass` (`aldenjenkins.com/v1`, short name `nsclass`) lists Kubernetes manifests. A Namespace opts in by setting the label `namespaceclass.aldenjenkins.com/name` to the class name. The controller's unit of work is the Namespace: creating it, changing its label, and editing the class all go through the same apply-and-prune path.
 
 I considered this takehome assignment to be for a hypothetical internal-only, company-owned operator, which would not be publicly distributed as OSS, so it uses `namespaceclasses.aldenjenkins.com/v1` instead of the GA convention starting at `v1alpha1`. It's a stylistic decision I made, but it was intentional by me, because `v1alpha1` tells outside clients that the API may still change underneath them. This operator has no outside clients: the controller and the clusters that run it are updated together, so a breaking change is a coordinated change rather than a compatibility promise to third parties.
@@ -29,8 +31,6 @@ metadata:
 ```
 
 `config/samples/v1_namespaceclass.yaml` has the same shape with a second class, `internal-network`.
-
-![Terminal demo](docs/demo.svg)
 
 ## Behavior
 
